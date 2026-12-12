@@ -1,4 +1,5 @@
 # Generated or lock files: their generators own the format (registry:check compares them).
+
 pnpm-lock.yaml
 **/dist/
 **/coverage/
@@ -10,7 +11,15 @@ INVENTORY.md
 apps/docs/public/
 packages/cli/test/fixtures/
 **/.next/
+
 # Parsed by packages/mcp/scripts/build-inventory.ts by its text layout.
+
 apps/docs/src/catalog/registry.jsx
+
 # Token CSS is published verbatim (registry.json tokens, brand.css); keep its text stable.
+
 **/*.css
+
+# Generated contrast report.
+
+packages/tokens/reports/

@@ -1,3 +1,4 @@
+import { parse, luminance, ratio, hslToRgb, rgbRatio, composite } from '../scripts/contrast-colors.mjs';
 import { PALETTES } from '../src/palettes.js';
 import { parsePalette as paletteBlocks, TYPOGRAPHY_KEYS } from '../scripts/palette-model.mjs';
 // Colours are frozen (CLAUDE.md): brand.css must keep exactly the values
@@ -8,22 +9,6 @@ import fs from 'node:fs';
 
 const css = fs.readFileSync(new URL('../src/brand.css', import.meta.url), 'utf8');
 const frozen = JSON.parse(fs.readFileSync(new URL('./frozen-values.json', import.meta.url), 'utf8'));
-
-function parse(text) {
-  const out = {};
-  const re = /(:root|\.dark|\.high_contrast)\s*\{([^}]*)\}/g;
-  let m;
-  while ((m = re.exec(text))) {
-    const vars = (out[m[1]] = {});
-    for (const decl of m[2].replace(/\/\*[\s\S]*?\*\//g, '').split(';')) {
-      const i = decl.indexOf(':');
-      if (i < 0) continue;
-      const key = decl.slice(0, i).trim();
-      if (key.startsWith('--')) vars[key] = decl.slice(i + 1).trim();
-    }
-  }
-  return out;
-}
 
 test('brand.css values match the frozen snapshot in every theme', () => {
   assert.deepEqual(parse(css), frozen);
@@ -40,23 +25,6 @@ test('tailwind.css only references tokens, never defines colour values', () => {
 // Contrast pairing (pairing.css): aliases must point at existing brand tokens and
 // meet WCAG AA (4.5:1) as text on the background, card and popover of every theme.
 const pairing = fs.readFileSync(new URL('../src/pairing.css', import.meta.url), 'utf8');
-
-function luminance(hslChannels) {
-  const [h, s, l] = hslChannels.split(/\s+/).map((v) => parseFloat(v));
-  const S = s / 100,
-    L = l / 100;
-  const a = S * Math.min(L, 1 - L);
-  const f = (n) => {
-    const k = (n + h / 30) % 12;
-    return L - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-  };
-  const lin = (c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * lin(f(0)) + 0.7152 * lin(f(8)) + 0.0722 * lin(f(4));
-}
-const ratio = (a, b) => {
-  const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m);
-  return (x + 0.05) / (y + 0.05);
-};
 
 test('pairing aliases resolve to existing tokens and meet WCAG AA', () => {
   const brand = parse(css);
@@ -143,26 +111,6 @@ test('runtime tokenHex converts brand HSL like the browser', async () => {
 });
 
 // Chip text sits on its tone's tint (bg-<tone>/10 … /20) over the background, card or popover.
-function hslToRgb(ch) {
-  const [h, s, l] = ch.split(/\s+/).map((v) => parseFloat(v));
-  const S = s / 100,
-    L = l / 100,
-    a = S * Math.min(L, 1 - L);
-  const f = (n) => {
-    const k = (n + h / 30) % 12;
-    return L - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-  };
-  return [f(0), f(8), f(4)];
-}
-const lum = ([r, g, b]) => {
-  const lin = (c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-};
-const rgbRatio = (x, y) => {
-  const [p, q] = [lum(x), lum(y)].sort((m, n) => n - m);
-  return (p + 0.05) / (q + 0.05);
-};
-
 test('chip text aliases meet WCAG AA on their tint in every theme', () => {
   const brand = parse(css);
   const aliases = parse(pairing);
@@ -179,7 +127,7 @@ test('chip text aliases meet WCAG AA on their tint in every theme', () => {
       const text = hslToRgb(tokens[/var\((--[\w-]+)\)/.exec(aliases[theme][alias])[1]]);
       for (const surface of ['--background', '--card', '--popover']) {
         for (const alpha of [0.1, 0.15, 0.2]) {
-          const bg = hslToRgb(tokens[surface]).map((c, i) => c * (1 - alpha) + hslToRgb(tokens[tone])[i] * alpha);
+          const bg = composite(hslToRgb(tokens[tone]), hslToRgb(tokens[surface]), alpha);
           const r = rgbRatio(text, bg);
           assert.ok(r >= 4.5, `${theme} ${alias} on ${tone}/${alpha * 100} over ${surface} is ${r.toFixed(2)}:1`);
         }
@@ -304,9 +252,7 @@ test('every palette passes text, chips, focus, button and hue separation contrac
             if (alias.endsWith('-chip-text')) {
               const tone = alias.replace('-chip-text', '');
               for (const alpha of [0.1, 0.15, 0.2]) {
-                const tint = hslToRgb(colors[surface]).map(
-                  (v, i) => v * (1 - alpha) + hslToRgb(colors[tone])[i] * alpha,
-                );
+                const tint = composite(hslToRgb(colors[tone]), hslToRgb(colors[surface]), alpha);
                 assert.ok(rgbRatio(hslToRgb(color), tint) >= 4.5, `${label} ${alias} ${surface} ${alpha}`);
               }
             } else assert.ok(ratio(color, colors[surface]) >= 4.5, `${label} ${alias} ${surface}`);
@@ -397,7 +343,7 @@ test('shared tone text meets AA on surfaces and chip text on 10–20% tints in e
         assert.ok(ratio(text, tokens[surface]) >= 4.5, `${theme} ${tone} text on ${surface}`);
         for (const alpha of [0.1, 0.15, 0.2]) {
           // Mixing a tone with transparent preserves its channels; painting that alpha tint composites in sRGB.
-          const tint = hslToRgb(tokens[surface]).map((channel, i) => channel * (1 - alpha) + color[i] * alpha);
+          const tint = composite(color, hslToRgb(tokens[surface]), alpha);
           assert.ok(rgbRatio(chip, tint) >= 4.5, `${theme} ${tone} chip on ${alpha * 100}% ${surface}`);
         }
       }
