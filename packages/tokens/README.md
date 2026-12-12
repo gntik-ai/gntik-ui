@@ -155,3 +155,20 @@ Chart series tokens exist only in this palette. Charts with no explicit `colors`
 `--chart-series-N` and fall back to the categorical accents when it is undefined: other palettes,
 nested palette islands and high contrast clear it. Identity rules: one highlight colour per page,
 sentence case, no italics. High contrast keeps the shared colours.
+
+## Contrast report
+
+Run `pnpm --filter @gntik-ai/tokens contrast-report` from the repository to print
+WCAG ratios alongside signed APCA Lc and write `packages/tokens/reports/contrast.md`.
+The generated report is ignored by Git and excluded from the published package.
+
+The report implements APCA-W3 0.1.9 (SAPC 0.0.98G-4g), with no added dependency.
+Chip tints use the same sRGB compositing helpers as the AA tests at 10%, 15% and
+20% over background, card and popover. Warnings use the magnitude of Lc: below
+60 for body text, or below 75 for chip labels and primary/destructive text used
+below 12px (kickers and upload errors). This is an explicit alias policy, not a
+rendered font-size audit. APCA remains informational: warnings never fail the
+command, WCAG AA tests remain the gate, and frozen token values do not change.
+Use findings to select pairings for new components.
+
+Formula reference: [APCA-W3](https://github.com/Myndex/apca-w3/blob/master/src/apca-w3.js).
